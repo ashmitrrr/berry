@@ -84,6 +84,17 @@ def status() -> None:
 
 
 @main.command()
+@click.argument("name", type=click.Choice(["cat", "penguin"]))
+def species(name: str) -> None:
+    """Change your pet's species without resetting its state."""
+    state = load_state()
+    state.species = name
+    save_state(state)
+    _render(state.species, mood(state))
+    console.print(f"[bold]{state.name}[/bold] is now a {state.species}!")
+
+
+@main.command()
 def feed() -> None:
     """Feed your pet."""
     state = _load_current_state()
@@ -219,6 +230,7 @@ def watch(fps: int) -> None:
         with Live(console=console, refresh_per_second=fps, screen=False) as live:
             frame_index = 0
             current_mood = None
+            current_species = None
             frames: list[Path] = []
             state = None
             last_state_check = 0.0
@@ -232,7 +244,8 @@ def watch(fps: int) -> None:
                     last_state_check = now
 
                     new_mood = mood(state)
-                    if new_mood != current_mood:
+                    if new_mood != current_mood or state.species != current_species:
+                        current_species = state.species
                         current_mood = new_mood
                         frames = mood_frames(ASSETS_DIR, state.species, current_mood)
                         frame_index = 0
@@ -355,26 +368,22 @@ def menubar(fps: int) -> None:
             self._frame_index += 1
 
         def _sync_state(self, _sender):
-            state = _load_state()
-            state = _decay_state(state)
+            state = _decay_state(_load_state())
             _save_state(state)
-            self._state = state
-            cpu = _psutil.cpu_percent(interval=None)
-            new_mood = _mood(state, cpu_percent=cpu)
-            if new_mood != self._current_mood:
+            self._refresh_pet(state)
+
+        def _refresh_pet(self, state):
+            new_mood = _mood(state, cpu_percent=_psutil.cpu_percent(interval=None))
+            if new_mood != self._current_mood or state.species != self._state.species:
                 self._current_mood = new_mood
                 self._frames = _mood_frames(_assets, state.species, new_mood)
                 self._frame_index = 0
+            self._state = state
 
         @rumps.clicked("Feed")
         def on_feed(self, _sender):
-            self._state = _feed_state(self._state)
-            cpu = _psutil.cpu_percent(interval=None)
-            new_mood = _mood(self._state, cpu_percent=cpu)
-            if new_mood != self._current_mood:
-                self._current_mood = new_mood
-                self._frames = _mood_frames(_assets, self._state.species, new_mood)
-                self._frame_index = 0
+            # A CLI species change may have happened since the last timer tick.
+            self._refresh_pet(_feed_state(_load_state()))
 
         @rumps.clicked("Status")
         def on_status(self, _sender):

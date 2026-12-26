@@ -1,20 +1,23 @@
-"""Recolor and slice Cat-1 sprite sheets into per-frame PNGs.
+"""Build per-frame PNGs for the cat (default) or penguin.
+
+Use python scripts/build_cat_assets.py penguin for the bundled penguin sheet.
 
 Hue-shifts the original art to raspberry/magenta while keeping:
   - Near-black outline pixels untouched (value < 0.18)
   - Shading/value intact (only hue is remapped)
   - Alpha channel preserved
 
-Writes frames to src/berry/assets/cat/<mood>/frame_NN.png
+Writes frames to src/berry/assets/<species>/<mood>/frame_NN.png
 """
 
+import argparse
 import colorsys
 from pathlib import Path
 
 from PIL import Image
 
 RAW = Path(__file__).parent.parent / "raw-assets" / "Pet Cats Pack" / "Cat-1"
-OUT = Path(__file__).parent.parent / "src" / "berry" / "assets" / "cat"
+OUT = Path(__file__).parent.parent / "src" / "berry" / "assets"
 
 # Target hue in degrees — raspberry/magenta sits around 330°
 TARGET_HUE = 330 / 360.0
@@ -40,7 +43,7 @@ FRAME_H = 50
 def recolor_pixel(r: int, g: int, b: int) -> tuple[int, int, int]:
     """Hue-shift one RGB pixel toward raspberry/magenta."""
     rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
-    h, s, v = colorsys.rgb_to_hsv(rf, gf, bf)
+    _, s, v = colorsys.rgb_to_hsv(rf, gf, bf)
 
     if v < OUTLINE_VALUE_THRESHOLD:
         return r, g, b
@@ -91,68 +94,59 @@ def _union_bbox(frames: list[Image.Image]) -> tuple[int, int, int, int]:
     )
 
 
-def main() -> None:
-    # Phase 1 — accumulate all decoded frames per mood so we can compute a
-    # shared union bounding box.  A per-mood box (not per-frame) keeps the
-    # cat's apparent size consistent across animation frames, preventing jitter.
-    mood_all_frames: dict[str, list[Image.Image]] = {}
-    for filename, n_frames, mood_name in SHEETS:
-        src = RAW / filename
-        if not src.exists():
-            continue
-        frames = slice_sheet(recolor_image(Image.open(src)), n_frames)
-        mood_all_frames.setdefault(mood_name, []).extend(frames)
-
-    # Padded union crop box per mood.
-    mood_crop: dict[str, tuple[int, int, int, int]] = {}
-    for mood_name, frames in mood_all_frames.items():
-        ux, uy, uw, uh = _union_bbox(frames)
-        mood_crop[mood_name] = (
-            max(0,      ux - MENUBAR_PAD),
-            max(0,      uy - MENUBAR_PAD),
-            min(FRAME_W, uw + MENUBAR_PAD),
-            min(FRAME_H, uh + MENUBAR_PAD),
-        )
-
-    # Phase 2 — write frames.  Full-size frame_NN.png is unchanged (used by
-    # status / feed / watch / terminal renderer).  Menubar variants crop to the
-    # shared per-mood bbox before nearest-neighbor scaling so the cat fills the
-    # icon canvas instead of being a tiny blob in mostly-empty space.
-    mood_counters: dict[str, int] = {}
-    for filename, n_frames, mood_name in SHEETS:
+def cat_frames() -> dict[str, list[Image.Image]]:
+    moods: dict[str, list[Image.Image]] = {}
+    for filename, n_frames, mood in SHEETS:
         src = RAW / filename
         if not src.exists():
             print(f"  SKIP (not found): {src}")
             continue
+        with Image.open(src) as sheet:
+            moods.setdefault(mood, []).extend(slice_sheet(recolor_image(sheet), n_frames))
+    return moods
 
-        mood_dir = OUT / mood_name
-        mood_dir.mkdir(parents=True, exist_ok=True)
 
-        frames = slice_sheet(recolor_image(Image.open(src)), n_frames)
-        crop_box = mood_crop[mood_name]
-        crop_w = crop_box[2] - crop_box[0]
-        crop_h = crop_box[3] - crop_box[1]
+def penguin_frames() -> dict[str, list[Image.Image]]:
+    """Each row of the original penguin sheet is a four-frame loop."""
+    moods = ("idle", "happy", "hungry", "sleeping", "alert", "running")
+    with Image.open(Path(__file__).with_name("penguin.png")) as sheet:
+        if sheet.size != (4 * FRAME_W, len(moods) * FRAME_H):
+            raise ValueError("Expected four penguin frames per mood")
+        return {
+            mood: slice_sheet(sheet.crop((0, i * FRAME_H, sheet.width, (i + 1) * FRAME_H)), 4)
+            for i, mood in enumerate(moods)
+        }
 
-        start = mood_counters.get(mood_name, 0)
-        if start == 0:
-            fill = round(crop_w * crop_h / (FRAME_W * FRAME_H) * 100)
-            print(f"  [{mood_name}] menubar crop {crop_box}  {crop_w}×{crop_h}px  ({fill}% of canvas)")
 
-        for i, frame in enumerate(frames):
-            idx = start + i + 1
-            out_path = mood_dir / f"frame_{idx:02d}.png"
-            frame.save(out_path)
-            print(f"  wrote {out_path.relative_to(OUT.parent.parent)}")
+def write_frames(folder: Path, frames: list[Image.Image]) -> None:
+    """Use one crop for the whole mood so the icon doesn't jitter between frames."""
+    folder.mkdir(parents=True, exist_ok=True)
+    left, top, right, bottom = _union_bbox(frames)
+    crop = (
+        max(0, left - MENUBAR_PAD),
+        max(0, top - MENUBAR_PAD),
+        min(FRAME_W, right + MENUBAR_PAD),
+        min(FRAME_H, bottom + MENUBAR_PAD),
+    )
+    for index, frame in enumerate(frames, start=1):
+        name = f"frame_{index:02d}"
+        frame.save(folder / f"{name}.png")
+        cropped = frame.crop(crop)
+        for size, suffix in [(20, "_menubar"), (40, "_menubar@2x")]:
+            cropped.resize((size, size), Image.Resampling.NEAREST).save(
+                folder / f"{name}{suffix}.png"
+            )
 
-            cropped = frame.crop(crop_box)
-            for size, suffix in [(20, "_menubar"), (40, "_menubar@2x")]:
-                cropped.resize((size, size), Image.NEAREST).save(
-                    mood_dir / f"frame_{idx:02d}{suffix}.png"
-                )
 
-        mood_counters[mood_name] = start + n_frames
-
-    print("\nDone.")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build berry sprites")
+    parser.add_argument("species", nargs="?", choices=("cat", "penguin"), default="cat")
+    species = parser.parse_args().species
+    moods = cat_frames() if species == "cat" else penguin_frames()
+    for mood, frames in moods.items():
+        folder = OUT / species / mood
+        write_frames(folder, frames)
+        print(f"  wrote {len(frames)} frames to {folder}")
 
 
 if __name__ == "__main__":
