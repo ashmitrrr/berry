@@ -4,7 +4,7 @@
 
 ![berry](src/berry/assets/berry.png)
 
-berry is a tiny pixel-art cat that lives in your terminal and your menu bar.
+berry is a tiny pixel-art cat or penguin that lives in your terminal and your menu bar.
 It'll do this as simply as it can: no accounts, no server, no Electron --
 just a `.venv` and your Mac.
 
@@ -79,6 +79,8 @@ Yeah, that's most of it. Everything else builds on top.
 | Command                       | Function                                       |
 | ------------------------------ | ----------------------------------------------- |
 | `berry status`                 | Show your pet and its current mood             |
+| `berry species penguin`        | Switch to a penguin without resetting hunger |
+| `berry species cat`            | Switch back to the default cat               |
 | `berry feed`                   | Feed it — resets hunger, makes it happy        |
 | `berry watch`                  | Watch it animate live in your terminal         |
 | `berry menubar`                | Run it as an animated icon in your menu bar    |
@@ -164,10 +166,17 @@ Idle time, CPU load, and wake/sleep events are all read straight from
 macOS (`ioreg`, `psutil`, `NSWorkspace`) — there's no polling loop
 pretending to be a pet, it's actually watching your machine.
 
+The watch and menu bar views pick up species changes on their next state check.
+To rebuild the penguin frames from the bundled sheet, run
+`python scripts/build_cat_assets.py penguin` from the repository root.
+
 ## Credits
 
 Cat art based on the [Pet Cats Pack](https://luizmelo.itch.io/pet-cat-pack)
 by LuizMelo (CC0), recolored.
+
+The [penguin sprite sheet](scripts/penguin.png) is original pixel art created
+for berry with OpenAI Codex.
 
 ## License
 
